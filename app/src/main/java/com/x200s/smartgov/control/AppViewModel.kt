@@ -12,9 +12,12 @@ import com.x200s.smartgov.control.core.BasicStateReader
 import com.x200s.smartgov.control.core.DaemonClient
 import com.x200s.smartgov.control.core.DaemonInstaller
 import com.x200s.smartgov.control.core.DaemonState
+import com.x200s.smartgov.control.core.OtaClient
+import com.x200s.smartgov.control.core.OtaInfo
 import com.x200s.smartgov.control.core.POWER_LOG_HEADER
 import com.x200s.smartgov.control.core.PowerHistory
 import com.x200s.smartgov.control.core.TimelineHistory
+import com.x200s.smartgov.control.core.rootShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +40,7 @@ data class AppChoice(val packageName: String, val label: String, val isGame: Boo
 
 data class UiState(
     val appVersion: String = "",
+    val appVersionCode: Int = 0,
     val rootChecked: Boolean = false,
     val rootAvailable: Boolean = false,
     val connected: Boolean = false,
@@ -52,6 +56,11 @@ data class UiState(
     val logText: String? = null,
     val powerLogText: String? = null,
     val powerBoundaryTs: Long? = null,
+    val otaChecking: Boolean = false,
+    val otaDownloading: Boolean = false,
+    val otaInfo: OtaInfo? = null,
+    val otaError: String? = null,
+    val otaMessage: String? = null,
 )
 
 class AppViewModel(private val appContext: Context) {
@@ -62,7 +71,11 @@ class AppViewModel(private val appContext: Context) {
     private var lastPowerLoadAt = 0L
 
     init {
-        state = state.copy(appVersion = try { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "" } catch (_: Exception) { "" })
+        val packageInfo = try { appContext.packageManager.getPackageInfo(appContext.packageName, 0) } catch (_: Exception) { null }
+        state = state.copy(
+            appVersion = packageInfo?.versionName ?: "",
+            appVersionCode = packageInfo?.longVersionCode?.toInt() ?: 0,
+        )
         probe()
     }
 
@@ -238,6 +251,45 @@ class AppViewModel(private val appContext: Context) {
     fun clearAppCategory(pkg: String) = call("clearAppCategory", JSONObject().put("package", pkg))
     fun reapply() = call("reapply")
     fun resetBaseline() = call("resetBaseline")
+    fun setCoreOnline(core: Int, online: Boolean) = call("setCoreOnline", JSONObject().put("core", core).put("online", online))
+    fun clearCoreOverride(core: Int) = call("clearCoreOverride", JSONObject().put("core", core))
+
+    fun checkOta(url: String, channel: String) {
+        scope.launch {
+            state = state.copy(otaChecking = true, otaError = null, otaInfo = null, otaMessage = null)
+            try {
+                val info = withContext(Dispatchers.IO) { OtaClient.fetch(url.trim(), channel) }
+                if (OtaClient.isNewer(state.appVersionCode, info)) {
+                    state = state.copy(otaChecking = false, otaInfo = info, otaMessage = "发现新版本 ${info.versionName}")
+                } else {
+                    state = state.copy(otaChecking = false, otaInfo = info, otaMessage = "已是最新版本 v${state.appVersion}")
+                }
+            } catch (e: Exception) {
+                state = state.copy(otaChecking = false, otaError = "网络请求失败，请检查 update.json 地址与网络（${e.message ?: "未知错误"}）")
+            }
+        }
+    }
+
+    fun downloadOta() {
+        val info = state.otaInfo ?: return
+        if (!OtaClient.isNewer(state.appVersionCode, info) || state.otaDownloading) return
+        scope.launch {
+            state = state.copy(otaDownloading = true, otaError = null, otaMessage = "正在下载 ${info.versionName}…")
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    OtaClient.download(info.apkUrl, java.io.File(appContext.cacheDir, "ota-update.apk"), info.sha256)
+                }
+                val quoted = "'" + file.absolutePath.replace("'", "'\\''") + "'"
+                val (code, out) = withContext(Dispatchers.IO) {
+                    rootShell("cp $quoted /data/local/tmp/x200s_control_ota.apk && pm install -r /data/local/tmp/x200s_control_ota.apk", 120)
+                }
+                state = if (code == 0) state.copy(otaDownloading = false, otaMessage = "已下载并安装 ${info.versionName}：$out")
+                else state.copy(otaDownloading = false, otaError = "安装失败：$out")
+            } catch (e: Exception) {
+                state = state.copy(otaDownloading = false, otaError = "下载失败：${e.message ?: "未知错误"}")
+            }
+        }
+    }
 
     fun installDaemon() {
         scope.launch {

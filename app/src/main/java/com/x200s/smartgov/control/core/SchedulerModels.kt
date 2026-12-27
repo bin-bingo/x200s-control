@@ -56,6 +56,8 @@ data class ControlConfig(
     val appCategories: Map<String, String> = linkedMapOf(),
     val startupGuard: Boolean = true,
     val startupGuardMs: Long = 5000L,
+    val core6Override: Boolean? = null,
+    val core7Override: Boolean? = null,
 ) {
     fun toJson(): JSONObject {
         val custom = JSONObject()
@@ -75,6 +77,8 @@ data class ControlConfig(
             .put("sceneGame", sceneGame)
             .put("startupGuard", startupGuard)
             .put("startupGuardMs", startupGuardMs)
+            .put("core6Override", core6Override ?: JSONObject.NULL)
+            .put("core7Override", core7Override ?: JSONObject.NULL)
     }
 
     companion object {
@@ -103,6 +107,8 @@ data class ControlConfig(
                 appCategories = cats,
                 startupGuard = o.optBoolean("startupGuard", true),
                 startupGuardMs = o.optLong("startupGuardMs", 5000L),
+                core6Override = if (o.isNull("core6Override")) null else o.optBoolean("core6Override", false),
+                core7Override = if (o.isNull("core7Override")) null else o.optBoolean("core7Override", false),
             )
         }
     }
@@ -144,6 +150,8 @@ data class DaemonState(
     val powerMw: Long = 0,
     val socTempMilliC: Long = -1,
     val coreOnline: List<Boolean> = List(8) { true },
+    val core6Override: Boolean? = null,
+    val core7Override: Boolean? = null,
     val uptimeMs: Long = 0,
     val lastError: String? = null,
     val customProfiles: Map<String, ModeProfile> = emptyMap(),
@@ -190,6 +198,8 @@ data class DaemonState(
             .put("powerMw", powerMw)
             .put("socTempMilliC", socTempMilliC)
             .put("coreOnline", JSONArray(coreOnline))
+            .put("core6Override", core6Override ?: JSONObject.NULL)
+            .put("core7Override", core7Override ?: JSONObject.NULL)
             .put("uptimeMs", uptimeMs)
             .put("lastError", lastError ?: JSONObject.NULL)
             .put("customProfiles", custom)
@@ -244,6 +254,8 @@ data class DaemonState(
                 powerMw = o.optLong("powerMw", 0),
                 socTempMilliC = o.optLong("socTempMilliC", -1),
                 coreOnline = o.optJSONArray("coreOnline")?.let { a -> (0 until a.length()).map { a.optBoolean(it, true) } } ?: List(8) { true },
+                core6Override = if (o.isNull("core6Override")) null else o.optBoolean("core6Override", false),
+                core7Override = if (o.isNull("core7Override")) null else o.optBoolean("core7Override", false),
                 lastError = text("lastError"),
                 customProfiles = custom, appRules = apps, activityRules = acts, appCategories = cats,
             )
@@ -320,6 +332,11 @@ object SchedulerPolicy {
         val candidate = if (tier >= 2) STARTUP_BOOST_PROFILE else STARTUP_WARMUP_PROFILE
         return if (normal.cpuMax.sum() >= candidate.cpuMax.sum()) normal else candidate
     }
+
+    fun withCoreOverrides(profile: ModeProfile, config: ControlConfig): ModeProfile = profile.copy(
+        core6Online = config.core6Override ?: profile.core6Online,
+        core7Online = config.core7Override ?: profile.core7Online,
+    )
 
     val SCENE_CAMERA_PROFILE = ModeProfile(
         cpuMin = listOf(339000, 622000, 798000),

@@ -85,6 +85,7 @@ import com.x200s.smartgov.control.core.BasicSnapshot
 import com.x200s.smartgov.control.core.BuiltinApps
 import com.x200s.smartgov.control.core.DaemonState
 import com.x200s.smartgov.control.core.ModeProfile
+import com.x200s.smartgov.control.core.OtaClient
 import com.x200s.smartgov.control.core.SchedulerPolicy
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -322,6 +323,24 @@ private fun gb(v: Long): String = if (v <= 0) "--" else "%.2f GB".format(v / 107
 private fun powerText(mw: Long): String = "%+.2f W".format(mw / 1000.0)
 private fun powerLabel(mw: Long): String = when { mw > 0 -> "充电"; mw < 0 -> "放电"; else -> "静置" }
 private fun statusLabel(s: String): String = when (s) { "Charging" -> "充电中"; "Discharging" -> "放电中"; "Full" -> "已充满"; "Not charging" -> "未充电"; else -> s.ifBlank { "--" } }
+private val osVersionLabel: String by lazy {
+    val keys = listOf("ro.vivo.os.build.display.id", "ro.vivo.os.version")
+    val value = keys.firstNotNullOfOrNull { key ->
+        try {
+            val p = ProcessBuilder("getprop", key).start()
+            val text = p.inputStream.bufferedReader().use { it.readText() }.trim()
+            p.waitFor()
+            text.takeIf { it.isNotBlank() }
+        } catch (_: Exception) { null }
+    } ?: ""
+    when {
+        value.isBlank() -> ""
+        value.startsWith("OriginOS", ignoreCase = true) -> value
+        else -> "OriginOS $value"
+    }
+}
+private fun systemVersionLabel(): String =
+    "Android ${android.os.Build.VERSION.RELEASE}" + if (osVersionLabel.isBlank()) "" else "\n$osVersionLabel"
 private fun hhmmss(ms: Long): String = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ms))
 private fun stampDay(ms: Long): String = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(ms))
 
@@ -359,11 +378,11 @@ private fun RingStat(label: String, value: String, progress: Float, color: Color
 }
 
 @Composable
-private fun MetricTile(label: String, value: String, accent: Color = XColors.Text, modifier: Modifier = Modifier) {
+private fun MetricTile(label: String, value: String, accent: Color = XColors.Text, modifier: Modifier = Modifier, valueSize: Int = 16, maxLines: Int = 1) {
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(XColors.PanelHi).padding(12.dp)) {
-        Text(label, color = XColors.LabelSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp)
-        Spacer(Modifier.height(4.dp))
-        Text(value, color = accent, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = XColors.LabelSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(value, color = accent, fontSize = valueSize.sp, fontWeight = FontWeight.SemiBold, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -479,9 +498,9 @@ private fun CoreRingGrid(snap: DaemonState, basic: BasicSnapshot?) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         RingGauge(if (on) load / 100f else 0f, if (on) XColors.Blue else XColors.Outline, size = 58, stroke = 5f) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(if (on) "${load.toInt()}%" else "—", color = if (on) XColors.Blue else XColors.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text("CPU$i", color = XColors.Muted, fontSize = 9.sp)
+                                Text("CPU$i", color = XColors.Muted, fontSize = 8.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
                             }
                         }
                         Spacer(Modifier.height(3.dp))
@@ -556,7 +575,7 @@ private fun SceneBoard(snap: DaemonState, basic: BasicSnapshot?) {
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(mhz(snap.gpuFreqKHz), color = XColors.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                Text(mhz(snap.gpuFreqKHz), color = XColors.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                 Text("负载 ${if (snap.gpuLoadPct >= 0) "${snap.gpuLoadPct}%" else "--"} · 档位 ${snap.gpuCur}", color = XColors.Muted, fontSize = 11.sp)
                 Text("ARM Mali-G925-Immortalis MC12", color = XColors.LabelSoft, fontSize = 11.sp)
                 Text("OpenGL ES 3.2 · DDR ${gb(snap.ddrCur)}", color = XColors.Muted, fontSize = 11.sp)
@@ -593,7 +612,7 @@ private fun SceneBoard(snap: DaemonState, basic: BasicSnapshot?) {
     Spacer(Modifier.height(4.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MetricTile("功率", powerText(snap.powerMw), if (snap.powerMw >= 0) XColors.Green else XColors.Amber, Modifier.weight(1f))
-        MetricTile("系统", "Android ${android.os.Build.VERSION.RELEASE}", XColors.Text, Modifier.weight(1f))
+        MetricTile("系统", systemVersionLabel(), XColors.Text, Modifier.weight(1f), valueSize = 13, maxLines = 2)
     }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -611,6 +630,7 @@ private fun SceneBoard(snap: DaemonState, basic: BasicSnapshot?) {
 private fun OverviewScreen(vm: AppViewModel) {
     val state = vm.state
     val snap = state.snapshot
+    var logExpanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(remember { ScrollState(0) })) {
         PageHeader("OVERVIEW", "运行概览", "实时性能 · 内存 · 功耗 · 8 核")
         if (!state.rootChecked) { Text("正在检测 root…", color = XColors.Muted, fontSize = 13.sp); return@Column }
@@ -655,16 +675,38 @@ private fun OverviewScreen(vm: AppViewModel) {
             Text("快速切换全局档位", color = XColors.Muted, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             ModeSelector(snap.activeMode) { vm.setMode(it) }
+            Spacer(Modifier.height(12.dp))
+            CoreOnlineSwitches(
+                snap, state.busy,
+                onSet = { core, online -> vm.setCoreOnline(core, online) },
+                onClear = { vm.clearCoreOverride(it) },
+            )
         }
         SceneBoard(snap, state.basic)
         SectionCard("运行日志") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { vm.call("getLogs") }, enabled = !state.busy) { Text("读取最近 80 行 daemon.log") }
-                Spacer(Modifier.width(8.dp))
-                Text("可在框内上下滑动", color = XColors.Muted, fontSize = 11.sp)
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    logExpanded = !logExpanded
+                    if (logExpanded) vm.call("getLogs")
+                }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("只读 · 折叠显示 · 最多末 200 行", color = XColors.Muted, fontSize = 12.sp)
+                    Text(if (logExpanded) "点击收起" else "点击展开", color = XColors.Blue, fontSize = 11.sp)
+                }
+                Text(if (logExpanded) "⌄" else "›", color = XColors.Muted, fontSize = 20.sp)
             }
-            Spacer(Modifier.height(4.dp))
-            LogViewport(state.logText ?: "尚未读取。", maxHeight = 210)
+            if (logExpanded) {
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { vm.call("getLogs") }, enabled = !state.busy) { Text("读取最近 80 行 daemon.log") }
+                    Spacer(Modifier.width(8.dp))
+                    Text("可在框内上下滑动", color = XColors.Muted, fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(4.dp))
+                LogViewport(state.logText ?: "尚未读取。", maxHeight = 210)
+            }
         }
         SectionCard("守护安装") {
             Text("安装调度守护会写 /data/adb/service.d/x200s_control.sh 并立即拉起 daemon。", color = XColors.Muted, fontSize = 12.sp)
@@ -674,6 +716,69 @@ private fun OverviewScreen(vm: AppViewModel) {
                 Button(onClick = { vm.refreshState() }) { Text("刷新") }
             }
         }
+        OtaCard(vm)
+    }
+}
+
+@Composable
+private fun CoreOnlineSwitches(snap: DaemonState, busy: Boolean, onSet: (Int, Boolean) -> Unit, onClear: (Int) -> Unit) {
+    Text("CPU 6 / 7 独立开关", color = XColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    Text("各自维护 override，写入后按读回 online 更新；恢复自动则跟随当前档位。", color = XColors.Muted, fontSize = 11.sp)
+    Spacer(Modifier.height(4.dp))
+    listOf(6, 7).forEach { core ->
+        val online = snap.coreOnline.getOrElse(core) { true }
+        val override = if (core == 6) snap.core6Override else snap.core7Override
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("CPU $core", color = XColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (override == null) "跟随档位 · 当前${if (online) "在线" else "离线"}" else "手动${if (online) "在线" else "离线"} · 已在配置中覆盖",
+                    color = XColors.Muted, fontSize = 11.sp,
+                )
+            }
+            if (override != null) TextButton(onClick = { onClear(core) }, enabled = !busy) { Text("恢复自动", fontSize = 11.sp) }
+            Switch(checked = online, onCheckedChange = { onSet(core, it) }, enabled = !busy)
+        }
+    }
+}
+
+@Composable
+private fun OtaCard(vm: AppViewModel) {
+    val state = vm.state
+    var url by rememberSaveable { mutableStateOf(OtaClient.DEFAULT_URL) }
+    var channel by rememberSaveable { mutableStateOf(OtaClient.CHANNEL_STABLE) }
+    SectionCard("在线更新 (OTA)") {
+        Text("更新通道", color = XColors.Muted, fontSize = 11.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected = channel == OtaClient.CHANNEL_STABLE, onClick = { channel = OtaClient.CHANNEL_STABLE }, label = { Text("正式版 · 稳定推荐", fontSize = 12.sp) })
+            FilterChip(selected = channel == OtaClient.CHANNEL_BETA, onClick = { channel = OtaClient.CHANNEL_BETA }, label = { Text("测试版 · 抢先体验", fontSize = 12.sp) })
+        }
+        val channelState = when { state.otaChecking -> "检查中…"; state.otaError != null -> "检查失败"; state.otaInfo != null -> "已获取"; else -> "" }
+        if (channelState.isNotEmpty()) Text(channelState, color = if (state.otaError != null) XColors.Red else XColors.Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = url, onValueChange = { url = it }, label = { Text("update.json 地址") }, singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Button(onClick = { vm.checkOta(url, channel) }, enabled = !state.otaChecking && url.isNotBlank()) { Text("检查更新") }
+        }
+        state.otaError?.let { Text(it, color = XColors.Red, fontSize = 12.sp) }
+        state.otaMessage?.let { Text(it, color = XColors.Green, fontSize = 12.sp) }
+        val info = state.otaInfo
+        if (info != null && state.otaError == null) {
+            Text("最新版本 ${info.versionName}（${info.versionCode}）", color = XColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (info.notes.isNotBlank()) Text(info.notes, color = XColors.Muted, fontSize = 11.sp)
+            if (OtaClient.isNewer(state.appVersionCode, info)) {
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = { vm.downloadOta() }, enabled = !state.otaDownloading) {
+                    Text(if (state.otaDownloading) "正在下载并安装…" else "下载并安装")
+                }
+            }
+        }
+        Text("当前版本 v${state.appVersion}（${state.appVersionCode}） · 校验 SHA-256 后 root 安装", color = XColors.Muted, fontSize = 11.sp)
     }
 }
 
@@ -1133,18 +1238,41 @@ private fun switchEvents(hist: List<HistoryPoint>): List<SwitchEvent> {
     return out
 }
 
+private fun dischargeTimeUnit(spanMs: Long): String = when {
+    spanMs < 60_000L -> "秒"
+    spanMs < 3_600_000L -> "分钟"
+    else -> "小时"
+}
+
+private fun dischargeTickLabel(elapsedMs: Long, spanMs: Long): String {
+    val value = when {
+        spanMs < 60_000L -> elapsedMs / 1000.0
+        spanMs < 3_600_000L -> elapsedMs / 60_000.0
+        else -> elapsedMs / 3_600_000.0
+    }
+    return "%.1f".format(value).let { if (it.endsWith(".0")) it.dropLast(2) else it }
+}
+
+internal fun dischargeAxisMaxMw(hist: List<HistoryPoint>): Float {
+    val peak = hist.maxOfOrNull { (-it.powerMw).coerceAtLeast(0L) } ?: 0L
+    return (((peak.coerceAtLeast(500L) + 499) / 500) * 500).toFloat()
+}
+
+internal fun dischargeHeightFraction(consumptionMw: Float, maxMw: Float): Float =
+    (consumptionMw.coerceAtLeast(0f) / maxMw.coerceAtLeast(1f)).coerceIn(0f, 1f) * 0.96f
+
 @Composable
 private fun PowerChart(hist: List<HistoryPoint>) {
     if (hist.size < 2) { Text("正在采样… 每秒一次，至少 2 个点后画曲线", color = XColors.Muted); return }
+    val spanMs = (hist.last().ts - hist.first().ts).coerceAtLeast(1L)
     Canvas(Modifier.fillMaxWidth().height(210.dp)) {
         val leftPad = 54.dp.toPx()
-        val rightPad = 8.dp.toPx()
+        val rightPad = 18.dp.toPx()
         val topPad = 10.dp.toPx()
-        val bottomPad = 24.dp.toPx()
+        val bottomPad = 30.dp.toPx()
         val plotW = size.width - leftPad - rightPad
         val plotH = size.height - topPad - bottomPad
-        val maxAbs = (((hist.maxOf { kotlin.math.abs(it.powerMw) }.coerceAtLeast(500L) + 499) / 500) * 500).toFloat()
-        val zeroY = topPad + plotH / 2f
+        val maxMw = dischargeAxisMaxMw(hist)
 
         val labelPaint = android.graphics.Paint().apply {
             color = XColors.Muted.toArgb(); textSize = 11.sp.toPx(); isAntiAlias = true
@@ -1152,24 +1280,27 @@ private fun PowerChart(hist: List<HistoryPoint>) {
         }
         for (i in 0..4) {
             val y = topPad + plotH * i / 4f
-            drawLine(XColors.Outline.copy(alpha = if (i == 2) 0.95f else 0.45f), androidx.compose.ui.geometry.Offset(leftPad, y), androidx.compose.ui.geometry.Offset(size.width - rightPad, y), strokeWidth = if (i == 2) 2f else 1f)
-            val watts = maxAbs * (i / 2f - 1f) / 1000f
-            val label = if (i == 2) "0.0 W" else "%+.1f W".format(watts)
+            drawLine(XColors.Outline.copy(alpha = if (i == 4) 0.95f else 0.45f), androidx.compose.ui.geometry.Offset(leftPad, y), androidx.compose.ui.geometry.Offset(size.width - rightPad, y), strokeWidth = if (i == 4) 2f else 1f)
+            val mw = maxMw * (4 - i) / 4f
+            val label = when {
+                i == 4 -> "0 W"
+                mw >= 1000f -> "-%.1f W".format(mw / 1000f)
+                else -> "-%.0f mW".format(mw)
+            }
             drawContext.canvas.nativeCanvas.drawText(label, leftPad - 4.dp.toPx(), y + 3.5.dp.toPx(), labelPaint)
         }
 
         val timePaint = android.graphics.Paint().apply {
-            color = XColors.Muted.toArgb(); textSize = 11.sp.toPx(); isAntiAlias = true
+            color = XColors.Muted.toArgb(); textSize = 10.sp.toPx(); isAntiAlias = true
             textAlign = android.graphics.Paint.Align.CENTER
         }
-        val first = hist.first().ts
-        val last = hist.last().ts
-        val span = (last - first).coerceAtLeast(1L)
-        listOf(0f, 0.5f, 1f).forEach { t ->
+        for (i in 0 until 10) {
+            val t = i / 9f
             val x = leftPad + plotW * t
-            drawLine(XColors.Outline.copy(alpha = 0.28f), androidx.compose.ui.geometry.Offset(x, topPad), androidx.compose.ui.geometry.Offset(x, topPad + plotH), strokeWidth = 1f)
-            val stamp = hhmmss(first + (span * t).toLong())
-            drawContext.canvas.nativeCanvas.drawText(stamp, x, size.height - 4.dp.toPx(), timePaint)
+            drawLine(XColors.Outline.copy(alpha = 0.22f), androidx.compose.ui.geometry.Offset(x, topPad), androidx.compose.ui.geometry.Offset(x, topPad + plotH), strokeWidth = 1f)
+            timePaint.textAlign = when (i) { 0 -> android.graphics.Paint.Align.LEFT; 9 -> android.graphics.Paint.Align.RIGHT; else -> android.graphics.Paint.Align.CENTER }
+            val elapsed = spanMs * i / 9L
+            drawContext.canvas.nativeCanvas.drawText(dischargeTickLabel(elapsed, spanMs), x, size.height - 4.dp.toPx(), timePaint)
         }
 
         val smoothed = FloatArray(hist.size) { i ->
@@ -1186,7 +1317,8 @@ private fun PowerChart(hist: List<HistoryPoint>) {
         var previous: androidx.compose.ui.geometry.Offset? = null
         for (i in hist.indices) {
             val x = leftPad + plotW * (i / (hist.size - 1f))
-            val y = zeroY + (smoothed[i] / maxAbs) * (plotH / 2f) * 0.92f
+            val consumption = (-smoothed[i]).coerceAtLeast(0f)
+            val y = topPad + plotH * (1f - dischargeHeightFraction(consumption, maxMw))
             val point = androidx.compose.ui.geometry.Offset(x, y)
             previous?.let { start ->
                 drawLine(
@@ -1209,11 +1341,7 @@ private fun PowerChart(hist: List<HistoryPoint>) {
             }
         }
     }
-    Row(Modifier.fillMaxWidth()) {
-        Text("横轴：时间（时:分:秒）", color = XColors.Muted, fontSize = 12.sp)
-        Spacer(Modifier.weight(1f))
-        Text("纵轴：电池端功率 W（上负=耗电 / 下正=充电）", color = XColors.Muted, fontSize = 12.sp)
-    }
+    Text("横轴：放电时间（${dischargeTimeUnit(spanMs)}，10 个刻度） · 纵轴：耗电功率（只保留负半轴，0 W 在底部，越往上耗电越大）", color = XColors.Muted, fontSize = 12.sp)
 }
 
 @Composable
@@ -1293,13 +1421,15 @@ private fun PowerScreen(vm: AppViewModel) {
             Text("口径：V×I 电池端估算，Charging 为正、Discharging 为负；不是墙插功耗。", color = XColors.Muted, fontSize = 12.sp)
         }
 
-        SectionCard("功率曲线 · ${if (boundary != null) "从上次充电结束起 · " else ""}${durationText(hist.size * 1000L)}") {
+        val histSpanMs = if (hist.size >= 2) hist.last().ts - hist.first().ts else 0L
+        SectionCard("功率曲线 · ${if (boundary != null) "从上次充电结束起 · " else ""}${durationText(if (histSpanMs > 0) histSpanMs else hist.size * 1000L)}") {
             PowerChart(hist)
             val avg = if (hist.isEmpty()) 0L else hist.sumOf { kotlin.math.abs(it.powerMw) } / hist.size
             val peak = hist.maxOfOrNull { kotlin.math.abs(it.powerMw) } ?: 0L
             val tempMax = hist.maxOfOrNull { it.socTempMilliC }?.takeIf { it > 0 }?.let { "%.1f°C".format(it / 1000.0) } ?: "--"
-            Text("平均 |功率| $avg mW · 峰值 $peak mW · 最高 SoC 温度 $tempMax · 当前 ${powerText(snap.powerMw)}", color = XColors.Muted, fontSize = 12.sp)
-            Text("带坐标轴：纵轴电池端功率 W（上负=耗电，下正=充电），横轴实际时间；曲线为 5 点加权平滑，颜色对应调度档位。", color = XColors.Muted, fontSize = 12.sp)
+            Text("平均耗电 ${"%.2f".format(avg / 1000.0)} W · 峰值 ${"%.2f".format(peak / 1000.0)} W · 最高 SoC 温度 $tempMax · 当前 ${powerText(snap.powerMw)}", color = XColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            Text("重点看三点：① 只画放电段，0 W 在底部，越往上耗电越大（功率仍是负值，轴方向与原图一致）；② 横轴是上次充电结束后的放电时间，10 个刻度，单位随时长自动变 秒/分钟/小时；③ 线色 = 当时调度档位，5 点平滑。", color = XColors.Muted, fontSize = 12.sp)
         }
 
         SectionCard("调度策略时间线（最近 ${durationText(timeline.size * 1000L)}）") {

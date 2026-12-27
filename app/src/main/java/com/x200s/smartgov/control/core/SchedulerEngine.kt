@@ -71,7 +71,10 @@ class SchedulerEngine(
                 scene != null -> scene.second
                 else -> base
             }
-            val profile = if (startupGuardActive) SchedulerPolicy.startupBoostProfile(normal, startupTier) else normal
+            val profile = SchedulerPolicy.withCoreOverrides(
+                if (startupGuardActive) SchedulerPolicy.startupBoostProfile(normal, startupTier) else normal,
+                config,
+            )
             error = sysfs.apply(profile)
         }
         val appliedScene = when {
@@ -119,6 +122,8 @@ class SchedulerEngine(
             powerMw = SysfsController.computePowerMw(batteryStatus, voltageUv, currentUa),
             socTempMilliC = sysfs.readSocTempMilliC(),
             coreOnline = sysfs.readCoreOnline(),
+            core6Override = config.core6Override,
+            core7Override = config.core7Override,
             uptimeMs = now - startedAt,
             lastError = error,
             customProfiles = config.customProfiles,
@@ -183,6 +188,8 @@ class SchedulerEngine(
                 store.save(config)
                 tick().toJson()
             }
+            "setCoreOnline" -> setCoreOnline(params)
+            "clearCoreOverride" -> clearCoreOverride(params.optInt("core", -1))
             "reapply" -> tick().toJson()
             else -> throw EngineException("UNKNOWN_METHOD", "未知方法: $method")
         }
@@ -244,6 +251,23 @@ class SchedulerEngine(
         config = config.copy(appCategories = config.appCategories - pkg); store.save(config); return tick().toJson()
     }
 
+    private fun setCoreOnline(params: JSONObject): JSONObject {
+        val core = params.optInt("core", -1)
+        if (core != 6 && core != 7) throw EngineException("BAD_CORE", "只能控制 CPU6 或 CPU7")
+        if (!params.has("online")) throw EngineException("BAD_ONLINE", "缺少 online")
+        val online = params.optBoolean("online", true)
+        config = if (core == 6) config.copy(core6Override = online) else config.copy(core7Override = online)
+        store.save(config)
+        return tick().toJson()
+    }
+
+    private fun clearCoreOverride(core: Int): JSONObject {
+        if (core != 6 && core != 7) throw EngineException("BAD_CORE", "只能控制 CPU6 或 CPU7")
+        config = if (core == 6) config.copy(core6Override = null) else config.copy(core7Override = null)
+        store.save(config)
+        return tick().toJson()
+    }
+
     private fun setActivityRule(params: JSONObject): JSONObject {
         val activity = params.optString("activity").trim()
         val mode = params.optString("mode").trim()
@@ -258,7 +282,8 @@ class SchedulerEngine(
 
     private fun resetBaseline(): JSONObject {
         config = config.copy(customProfiles = emptyMap(), activeMode = "balance", appRules = emptyMap(), activityRules = emptyMap(), appCategories = emptyMap(), smartEnabled = true,
-            sceneCamera = true, sceneShortVideo = true, sceneMusic = true, sceneGame = true, startupGuard = true, startupGuardMs = 5000L)
+            sceneCamera = true, sceneShortVideo = true, sceneMusic = true, sceneGame = true, startupGuard = true, startupGuardMs = 5000L,
+            core6Override = null, core7Override = null)
         store.save(config)
         return tick().toJson()
     }

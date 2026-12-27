@@ -1,10 +1,10 @@
 # X200s 调度（Android 原生版）
 
-**v1.0.1** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
+**v1.0.3** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
 
 一个 APK 完成 X200s 调度：Kotlin + Jetpack Compose 控制台 + 同一 APK 内的
-`app_process` root 守护。不装 Scene，不读 Scene 的配置或数据库，不申请
-`INTERNET` 权限，不注册 Android Service / WorkManager。
+`app_process` root 守护。不装 Scene，不读 Scene 的配置或数据库，不注册 Android Service / WorkManager。
+仅申请 `INTERNET` 权限用于在线检查更新与下载 APK；调度本身完全在本机运行。
 
 > 个人设备适配项目，非 vivo / MediaTek 官方项目。需要 KernelSU / APatch / Magisk root。
 
@@ -14,7 +14,8 @@
   GPU 频率与负载、进程负载 Top 5、8 个 CPU 核心的占用圆环（每核 %、当前频率、范围）、
   功率 / Android 版本 / 电量电压 / 已开机时间 / 电池温度 / 充电状态六格指标。
 - **调度策略**：省电 / 均衡 / 性能 / 满血四档全局档位，自定义档位编辑，恢复默认；
-  调度策略体检卡。
+  调度策略体检卡；调度控制卡下可独立开关 CPU 6 / CPU 7，也可恢复跟随档位。
+- **在线更新（OTA）**：概览页底部可选择正式版 / 测试版频道，读取 GitHub 上的 `update.json`，比较版本、下载 APK、校验 SHA-256 后通过 root 静默安装。默认清单地址见 `OtaClient.DEFAULT_URL`。
 - **冷启动保护**：新进程冷启动后最长 5 秒的分级启动窗口——先均衡档起跑，按 CPU 负载 / 核心触顶升性能档，首帧绘完立即退出。
 - **应用策略**：本地已安装应用列表（搜索、分类筛选、系统应用筛选、应用图标）、
   每应用的模式下拉（跟随全局 / 智能·推荐 / 四档）、手动添加包规则。
@@ -22,8 +23,7 @@
   搜应用名或包名），也支持直接按包名添加；自定义分类优先于内置分类。
 - **专项优化**：四张开关卡 — 相机/相册丝滑白名单、短视频省电、音乐后台小核化、
   游戏专属优化。按前台应用自动套用，不改全局档位，离开优化范围即恢复。
-- **曲线**：带坐标轴的电池端功率曲线（上负=耗电、下正=充电，按生效档位着色，
-  5 点加权平滑）、调度策略时间线、应用使用时间、最近调度切换、power_log 查看。
+- **曲线**：只保留放电的负半轴，**0 W 在底部、耗电越大越往上**（按生效档位着色，5 点加权平滑）；横轴为上次充电结束后的放电时间，10 个刻度，单位随时长自动变 秒/分钟/小时；另有调度策略时间线、应用使用时间、最近调度切换、power_log 查看。
 - **主题**：浅色 / 深色两套配色，随系统切换；四页统一页头、卡片和字号层级。
 - **无 root 基础模式**：只读显示运行概览与曲线，调度策略 / 应用策略锁定并提示授权。
 
@@ -168,8 +168,8 @@ cpuset 全 0-7、core6/core7 开。24 个内置游戏包名见
 - `compileSdk = 37`、`targetSdk = 37`、`minSdk = 29`，`applicationId = com.x200s.smartgov.control`。
 - `release` 开启 R8（`isMinifyEnabled` / `isShrinkResources`）、`android.enableR8.fullMode=true`、
   `abiFilters += "arm64-v8a"`；当前 `release` 的 signingConfig 指向本地 debug 签名，仅作个人构建。
-- 仓库只包含主代码与构建配置：`app/src/main/**`、Gradle 文件、`README.md`；不含测试、构建产物、
-  历史开发文档和截图。
+- 仓库包含主代码、单元测试与构建配置：`app/src/main/**`、`app/src/test/**`、Gradle 文件、`CHANGELOG.md`、`update.json`、`README.md`；不含构建产物、历史开发文档和截图。
+- `app/proguard-rules.pro` 显式保留 `com.x200s.smartgov.control.daemon.DaemonMain`：它由 `app_process` 反射启动，不是 Android 组件，R8 不能裁掉。
 
 ## 使用
 
