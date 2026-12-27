@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-27T19:05:00+08:00",
+  "updatedAt": "2026-12-27T19:14:00+08:00",
   "channels": {
     "stable": {
-      "versionCode": 105,
-      "versionName": "1.0.3",
-      "apkUrl": "https://github.com/bin-bingo/x200s-control/releases/download/v1.0.3/app-release-r8-v1.0.3.apk",
-      "sha256": "B286960A83CBC5693CB57A208CB7E13061AFB1180746FABD3AF6DE0925FD59D4",
-      "sizeBytes": 2280519,
-      "notes": "修复功率曲线方向：0 W 在底部，耗电越大越往上；补齐在线更新与 CPU 6/7 独立开关。"
+      "versionCode": 106,
+      "versionName": "1.0.4",
+      "apkUrl": "https://raw.githubusercontent.com/bin-bingo/x200s-control/main/dist/app-release-r8-v1.0.4.apk",
+      "sha256": "41938930878b6e293fcbac63402e75bb71b7e28ec2472bdb6d38ae61de317fb4",
+      "sizeBytes": 2264135,
+      "notes": "功率曲线改为 0 W 在底部、耗电越大越往上；OTA 安装包改走与更新清单相同的可达线路，并修复下载失败后无法重试。"
     },
     "beta": {
-      "versionCode": 105,
-      "versionName": "1.0.3",
-      "apkUrl": "https://github.com/bin-bingo/x200s-control/releases/download/v1.0.3/app-release-r8-v1.0.3.apk",
-      "sha256": "B286960A83CBC5693CB57A208CB7E13061AFB1180746FABD3AF6DE0925FD59D4",
-      "sizeBytes": 2280519,
-      "notes": "修复功率曲线方向：0 W 在底部，耗电越大越往上；当前测试版频道与正式版一致。"
+      "versionCode": 106,
+      "versionName": "1.0.4",
+      "apkUrl": "https://raw.githubusercontent.com/bin-bingo/x200s-control/main/dist/app-release-r8-v1.0.4.apk",
+      "sha256": "41938930878b6e293fcbac63402e75bb71b7e28ec2472bdb6d38ae61de317fb4",
+      "sizeBytes": 2264135,
+      "notes": "功率曲线已纠正，OTA 支持失败后重试；当前测试版频道与正式版为同一安装包。"
     }
   }
 }

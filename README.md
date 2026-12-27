@@ -1,6 +1,6 @@
 # X200s 调度（Android 原生版）
 
-**v1.0.3** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
+**v1.0.4** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
 
 一个 APK 完成 X200s 调度：Kotlin + Jetpack Compose 控制台 + 同一 APK 内的
 `app_process` root 守护。不装 Scene，不读 Scene 的配置或数据库，不注册 Android Service / WorkManager。
@@ -15,7 +15,7 @@
   功率 / Android 版本 / 电量电压 / 已开机时间 / 电池温度 / 充电状态六格指标。
 - **调度策略**：省电 / 均衡 / 性能 / 满血四档全局档位，自定义档位编辑，恢复默认；
   调度策略体检卡；调度控制卡下可独立开关 CPU 6 / CPU 7，也可恢复跟随档位。
-- **在线更新（OTA）**：概览页底部可选择正式版 / 测试版频道，读取 GitHub 上的 `update.json`，比较版本、下载 APK、校验 SHA-256 后通过 root 静默安装。默认清单地址见 `OtaClient.DEFAULT_URL`。
+- **在线更新（OTA）**：概览页底部可选择正式版 / 测试版频道，读取 `raw.githubusercontent.com` 上的 `update.json`，比较版本、下载 APK、校验 SHA-256 后通过 root 静默安装。安装包由同一域名的 `dist/` 提供（Release 附件供手动下载），避免部分移动网络能读清单却连不上 `github.com` 下载域名；下载失败会清掉等待状态，可直接重试。默认清单地址见 `OtaClient.DEFAULT_URL`。
 - **冷启动保护**：新进程冷启动后最长 5 秒的分级启动窗口——先均衡档起跑，按 CPU 负载 / 核心触顶升性能档，首帧绘完立即退出。
 - **应用策略**：本地已安装应用列表（搜索、分类筛选、系统应用筛选、应用图标）、
   每应用的模式下拉（跟随全局 / 智能·推荐 / 四档）、手动添加包规则。
@@ -168,7 +168,7 @@ cpuset 全 0-7、core6/core7 开。24 个内置游戏包名见
 - `compileSdk = 37`、`targetSdk = 37`、`minSdk = 29`，`applicationId = com.x200s.smartgov.control`。
 - `release` 开启 R8（`isMinifyEnabled` / `isShrinkResources`）、`android.enableR8.fullMode=true`、
   `abiFilters += "arm64-v8a"`；当前 `release` 的 signingConfig 指向本地 debug 签名，仅作个人构建。
-- 仓库包含主代码、单元测试与构建配置：`app/src/main/**`、`app/src/test/**`、Gradle 文件、`CHANGELOG.md`、`update.json`、`README.md`；不含构建产物、历史开发文档和截图。
+- 仓库包含主代码、单元测试与构建配置：`app/src/main/**`、`app/src/test/**`、Gradle 文件、`CHANGELOG.md`、`update.json`、`README.md`；`dist/` 仅保留 OTA 当前版本的已签名 APK，供 raw 线路分发，不包含历史开发文档和截图。`update.json` 的版本、大小、SHA-256 必须与 `dist/` 中同一文件一致。
 - `app/proguard-rules.pro` 显式保留 `com.x200s.smartgov.control.daemon.DaemonMain`：它由 `app_process` 反射启动，不是 Android 组件，R8 不能裁掉。
 
 ## 使用

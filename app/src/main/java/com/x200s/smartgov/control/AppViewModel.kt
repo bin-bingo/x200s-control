@@ -284,9 +284,9 @@ class AppViewModel(private val appContext: Context) {
                     rootShell("cp $quoted /data/local/tmp/x200s_control_ota.apk && pm install -r /data/local/tmp/x200s_control_ota.apk", 120)
                 }
                 state = if (code == 0) state.copy(otaDownloading = false, otaMessage = "已下载并安装 ${info.versionName}：$out")
-                else state.copy(otaDownloading = false, otaError = "安装失败：$out")
+                else state.copy(otaDownloading = false, otaError = "安装失败：$out", otaMessage = null)
             } catch (e: Exception) {
-                state = state.copy(otaDownloading = false, otaError = "下载失败：${e.message ?: "未知错误"}")
+                state = state.copy(otaDownloading = false, otaError = "下载失败：${e.message ?: "未知错误"}", otaMessage = null)
             }
         }
     }

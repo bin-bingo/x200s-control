@@ -753,8 +753,8 @@ private fun OtaCard(vm: AppViewModel) {
             FilterChip(selected = channel == OtaClient.CHANNEL_STABLE, onClick = { channel = OtaClient.CHANNEL_STABLE }, label = { Text("正式版 · 稳定推荐", fontSize = 12.sp) })
             FilterChip(selected = channel == OtaClient.CHANNEL_BETA, onClick = { channel = OtaClient.CHANNEL_BETA }, label = { Text("测试版 · 抢先体验", fontSize = 12.sp) })
         }
-        val channelState = when { state.otaChecking -> "检查中…"; state.otaError != null -> "检查失败"; state.otaInfo != null -> "已获取"; else -> "" }
-        if (channelState.isNotEmpty()) Text(channelState, color = if (state.otaError != null) XColors.Red else XColors.Muted, fontSize = 11.sp)
+        val channelState = when { state.otaChecking -> "检查中…"; state.otaInfo != null -> "已获取"; state.otaError != null -> "检查失败"; else -> "" }
+        if (channelState.isNotEmpty()) Text(channelState, color = if (state.otaInfo == null && state.otaError != null) XColors.Red else XColors.Muted, fontSize = 11.sp)
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -768,7 +768,7 @@ private fun OtaCard(vm: AppViewModel) {
         state.otaError?.let { Text(it, color = XColors.Red, fontSize = 12.sp) }
         state.otaMessage?.let { Text(it, color = XColors.Green, fontSize = 12.sp) }
         val info = state.otaInfo
-        if (info != null && state.otaError == null) {
+        if (info != null) {
             Text("最新版本 ${info.versionName}（${info.versionCode}）", color = XColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             if (info.notes.isNotBlank()) Text(info.notes, color = XColors.Muted, fontSize = 11.sp)
             if (OtaClient.isNewer(state.appVersionCode, info)) {

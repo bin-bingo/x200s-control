@@ -13,8 +13,8 @@ android {
         applicationId = "com.x200s.smartgov.control"
         minSdk = 29
         targetSdk = 37
-        versionCode = 105
-        versionName = "1.0.3"
+        versionCode = 106
+        versionName = "1.0.4"
         ndk {
             abiFilters += "arm64-v8a"
         }
