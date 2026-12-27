@@ -1,6 +1,6 @@
 # X200s 调度（Android 原生版）
 
-**v1.0.0** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
+**v1.0.1** · 面向 vivo X200s（天玑 9400+ / OriginOS 6）的本地性能调度应用
 
 一个 APK 完成 X200s 调度：Kotlin + Jetpack Compose 控制台 + 同一 APK 内的
 `app_process` root 守护。不装 Scene，不读 Scene 的配置或数据库，不申请
@@ -15,6 +15,7 @@
   功率 / Android 版本 / 电量电压 / 已开机时间 / 电池温度 / 充电状态六格指标。
 - **调度策略**：省电 / 均衡 / 性能 / 满血四档全局档位，自定义档位编辑，恢复默认；
   调度策略体检卡。
+- **冷启动保护**：新进程冷启动后最长 5 秒的分级启动窗口——先均衡档起跑，按 CPU 负载 / 核心触顶升性能档，首帧绘完立即退出。
 - **应用策略**：本地已安装应用列表（搜索、分类筛选、系统应用筛选、应用图标）、
   每应用的模式下拉（跟随全局 / 智能·推荐 / 四档）、手动添加包规则。
   内置 **16 类 / 183 个包名**的智能推荐分类，可给分类添加应用（16 类下拉选分类，
@@ -46,6 +47,9 @@
 3. **专项优化**：`sceneProfileFor` 命中相机/相册、短视频、音乐，且 effectiveMode 为
    省电或均衡、没有显式 Activity / 应用规则 → 对应专项配置。
 4. 否则：`allProfiles(activeMode)[effectiveMode]`（四档全局 / 自定义档）。
+
+以上算出 normal 后，若冷启动保护命中（只对 effectiveMode 为省电/均衡生效），会用
+`startupBoostProfile(normal, tier)` 的候选覆盖：tier 1 = 均衡档，tier 2 = 性能档；详见《冷启动保护》一节。
 
 ### 全局四档
 
@@ -96,6 +100,15 @@ cpuset 全 0-7、core6/core7 开。24 个内置游戏包名见
   亮屏后自动回到当前档位。
 - **boot seed**：`bootSeedProfile(config)` 按 `activeMode` 从同一张 profile 表生成，
   不另存手写数值。
+
+### 冷启动保护（startupGuard）
+
+- **开关**：`startupGuard` 默认开，`startupGuardMs` 默认 5000 ms。调度策略页「冷启动保护」卡片可开关并显示「冷启动保护中 · 均衡档 / 性能档 · 剩 N 秒」。
+- **事件判定**：每 tick 读 `/proc` 的包名 → `ProcessIdentity(pid, startTicks)`；前台包首次出现，或同包的 pid / starttime 变了，才判为新进程冷启动（首个快照回退 `readProcessAgeMs` 的 3 秒口径），launcher 除外。
+- **tier 1**：`STARTUP_WARMUP_PROFILE` = 均衡档 `DEFAULT_PROFILES["balance"]`。窗口内前 1000 ms 固定 tier 1，只在 effectiveMode 为省电 / 均衡时启用，不会把性能 / 满血档降级。
+- **tier 2**：1000 ms 后，若 `readCpuLoadPct() >= 70%` 或 `startupCapHits >= 2`（当前频率 ≥ 上限 98% 的核数），用 `STARTUP_BOOST_PROFILE` = 性能档；`startupBoostProfile(normal, tier)` 只在候选 CPU 上限总和更高时采用候选。
+- **首帧退场**：elapsed ≥ 200 ms 后每 tick 解析 `dumpsys activity activities` 的 topResumedActivity 同块，`allDrawn=true` 且 `nowVisible=true` 立即结束；`startupGuardMs` 到点是硬封顶。
+- **状态 / API**：`sceneApplied="startup_boost"`（显示名「冷启动保护」）、`startupGuardActive`、`startupGuardTier`、`startupGuardRemainMs`；`setStartupGuard {enabled, ms 0..60000}`；`resetBaseline` 恢复 startupGuard=true / startupGuardMs=5000。
 
 ### 智能推荐分类
 

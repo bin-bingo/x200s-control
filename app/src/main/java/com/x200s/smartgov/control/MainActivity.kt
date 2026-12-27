@@ -741,6 +741,7 @@ private fun PolicyScreen(vm: AppViewModel) {
             Spacer(Modifier.height(4.dp))
             all.forEach { (id, p) -> ModeCard(id, p, snap.activeMode == id) { vm.setMode(id) } }
         }
+        StartupGuardCard(snap, state.busy) { vm.setStartupGuard(it) }
         SectionCard("自定义档") {
             if (snap.customProfiles.isEmpty()) Text("尚无自定义档位。", color = XColors.Muted)
             snap.customProfiles.keys.forEach { id ->
@@ -914,6 +915,23 @@ private fun AppPolicyScreen(vm: AppViewModel) {
             }
         }
         Text("原来的 Activity 级规则只是模块内部兜底（Activity 名易变，普通使用不用配）；现在统一按应用包名配置。", color = XColors.Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun StartupGuardCard(snap: DaemonState, busy: Boolean, onToggle: (Boolean) -> Unit) {
+    SectionCard("冷启动保护") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("冷启动（新进程）保护 · 最长 ${snap.startupGuardMs / 1000} 秒", color = XColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("检测到新的应用进程时先撤掉省电/专项限频、以均衡档起跑；负载 ≥70% 或 2 个核触顶才升性能；首帧绘完立即退出。", color = XColors.Muted, fontSize = 11.sp)
+            }
+            Switch(checked = snap.startupGuard, onCheckedChange = onToggle, enabled = !busy)
+        }
+        if (snap.startupGuardActive) {
+            val tier = if (snap.startupGuardTier >= 2) "性能档" else "均衡档"
+            Text("冷启动保护中 · $tier · 剩 ${(snap.startupGuardRemainMs + 999) / 1000} 秒", color = XColors.Green, fontSize = 11.sp)
+        }
     }
 }
 

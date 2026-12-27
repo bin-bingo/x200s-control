@@ -54,6 +54,8 @@ data class ControlConfig(
     val sceneMusic: Boolean = true,
     val sceneGame: Boolean = true,
     val appCategories: Map<String, String> = linkedMapOf(),
+    val startupGuard: Boolean = true,
+    val startupGuardMs: Long = 5000L,
 ) {
     fun toJson(): JSONObject {
         val custom = JSONObject()
@@ -71,6 +73,8 @@ data class ControlConfig(
             .put("sceneShortVideo", sceneShortVideo)
             .put("sceneMusic", sceneMusic)
             .put("sceneGame", sceneGame)
+            .put("startupGuard", startupGuard)
+            .put("startupGuardMs", startupGuardMs)
     }
 
     companion object {
@@ -97,6 +101,8 @@ data class ControlConfig(
                 sceneMusic = o.optBoolean("sceneMusic", true),
                 sceneGame = o.optBoolean("sceneGame", true),
                 appCategories = cats,
+                startupGuard = o.optBoolean("startupGuard", true),
+                startupGuardMs = o.optLong("startupGuardMs", 5000L),
             )
         }
     }
@@ -114,6 +120,11 @@ data class DaemonState(
     val sceneApplied: String = "",
     val inactiveApplied: Boolean = false,
     val gameScope: Boolean = false,
+    val startupGuard: Boolean = true,
+    val startupGuardMs: Long = 5000L,
+    val startupGuardActive: Boolean = false,
+    val startupGuardTier: Int = 0,
+    val startupGuardRemainMs: Long = 0,
     val activeMode: String = "balance",
     val effectiveMode: String = "balance",
     val foregroundPackage: String? = null,
@@ -155,6 +166,11 @@ data class DaemonState(
             .put("sceneApplied", sceneApplied)
             .put("inactiveApplied", inactiveApplied)
             .put("gameScope", gameScope)
+            .put("startupGuard", startupGuard)
+            .put("startupGuardMs", startupGuardMs)
+            .put("startupGuardActive", startupGuardActive)
+            .put("startupGuardTier", startupGuardTier)
+            .put("startupGuardRemainMs", startupGuardRemainMs)
             .put("activeMode", activeMode)
             .put("effectiveMode", effectiveMode)
             .put("foregroundPackage", foregroundPackage ?: JSONObject.NULL)
@@ -208,6 +224,11 @@ data class DaemonState(
                 sceneApplied = o.optString("sceneApplied", ""),
                 inactiveApplied = o.optBoolean("inactiveApplied", false),
                 gameScope = o.optBoolean("gameScope", false),
+                startupGuard = o.optBoolean("startupGuard", true),
+                startupGuardMs = o.optLong("startupGuardMs", 5000L),
+                startupGuardActive = o.optBoolean("startupGuardActive", false),
+                startupGuardTier = o.optInt("startupGuardTier", 0),
+                startupGuardRemainMs = o.optLong("startupGuardRemainMs", 0),
                 activeMode = o.optString("activeMode", "balance"),
                 effectiveMode = o.optString("effectiveMode", "balance"),
                 foregroundPackage = text("foregroundPackage"),
@@ -269,6 +290,36 @@ object SchedulerPolicy {
     val PEDESTAL_PROFILE: ModeProfile = ExtraProfiles.PEDESTAL_PROFILE
     val INACTIVE_PROFILE: ModeProfile = ExtraProfiles.INACTIVE_PROFILE
     val GAME_PROFILES: Map<String, ModeProfile> = ExtraProfiles.GAME_PROFILES
+    val STARTUP_BOOST_PROFILE: ModeProfile = DEFAULT_PROFILES.getValue("performance")
+    val STARTUP_WARMUP_PROFILE: ModeProfile = DEFAULT_PROFILES.getValue("balance")
+    const val STARTUP_PRESSURE_LOAD_PCT = 70f
+    const val STARTUP_ESCALATE_DELAY_MS = 1000L
+    const val COLD_START_PROCESS_AGE_MS = 3000L
+    private val LAUNCHER_PACKAGES = setOf("com.bbk.launcher2", "com.bbk.launcher", "com.android.launcher3")
+
+    fun isColdStartProcess(ageMs: Long?): Boolean = ageMs != null && ageMs in 0 until COLD_START_PROCESS_AGE_MS
+
+    fun isStartupGuardActive(config: ControlConfig, pkg: String?, changedAt: Long, now: Long): Boolean {
+        if (!config.startupGuard || config.startupGuardMs <= 0L || pkg == null) return false
+        if (pkg in LAUNCHER_PACKAGES || pkg.endsWith(".launcher")) return false
+        val elapsed = now - changedAt
+        return elapsed >= 0 && elapsed < config.startupGuardMs
+    }
+
+    fun startupGuardEligible(effectiveMode: String): Boolean = effectiveMode == "powersave" || effectiveMode == "balance"
+
+    fun startupPressureHigh(loadPct: Float): Boolean = loadPct >= STARTUP_PRESSURE_LOAD_PCT
+
+    fun startupCapHits(cpuCur: List<Long>, cpuMax: List<Long>): Int =
+        cpuCur.indices.count { i ->
+            val max = cpuMax.getOrNull(i) ?: 0L
+            max > 0L && cpuCur[i] >= max * 98 / 100
+        }
+
+    fun startupBoostProfile(normal: ModeProfile, tier: Int): ModeProfile {
+        val candidate = if (tier >= 2) STARTUP_BOOST_PROFILE else STARTUP_WARMUP_PROFILE
+        return if (normal.cpuMax.sum() >= candidate.cpuMax.sum()) normal else candidate
+    }
 
     val SCENE_CAMERA_PROFILE = ModeProfile(
         cpuMin = listOf(339000, 622000, 798000),
@@ -298,6 +349,7 @@ object SchedulerPolicy {
         "shortvideo_saver" -> "短视频省电"
         "music_small_core" -> "音乐后台小核化"
         "game_boost" -> "游戏专项优化"
+        "startup_boost" -> "冷启动保护"
         else -> id
     }
 

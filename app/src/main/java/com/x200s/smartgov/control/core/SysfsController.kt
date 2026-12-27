@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class ProcessIdentity(val pid: Int, val startTicks: Long)
+
 class SysfsController(private val root: String = "") {
     private val cpuPolicies = listOf(
         "/sys/devices/system/cpu/cpufreq/policy0",
@@ -16,6 +18,8 @@ class SysfsController(private val root: String = "") {
     private val ddrDir = "/sys/class/devfreq/mtk-dvfsrc-devfreq"
     private val cpusetFg = "/dev/cpuset/foreground/cpus"
     private val cpusetTop = "/dev/cpuset/top-app/cpus"
+    private var lastCpuTotalTicks = -1L
+    private var lastCpuIdleTicks = -1L
 
     private fun file(path: String) = File(root + path)
     private fun readText(path: String): String? = try {
@@ -72,7 +76,79 @@ class SysfsController(private val root: String = "") {
         } catch (_: Exception) { true }
     }
 
+    /** 进程年龄：/proc/<pid>/stat 的 starttime 字段（22）与 /proc/uptime 比较；USER_HZ=100。 */
+    fun readProcessAgeMs(packageName: String): Long? {
+        val uptime = readText("/proc/uptime")?.split(Regex("\\s+"))?.firstOrNull()?.toDoubleOrNull() ?: return null
+        val pids = file("/proc").listFiles()?.filter { it.isDirectory && it.name.all(Char::isDigit) } ?: return null
+        for (d in pids) {
+            val cmd = try { File(d, "cmdline").readText().replace("\u0000", " ").trim() } catch (_: Exception) { continue }
+            if (cmd.substringBefore(' ') != packageName) continue
+            val stat = try { File(d, "stat").readText() } catch (_: Exception) { continue }
+            return parseProcessAgeMs(stat, uptime)
+        }
+        return null
+    }
+
+    /** 全量 /proc 进程表：包名 -> (pid, starttime)。每 tick 与上一 tick 比较，新身份才算冷启动。 */
+    fun readProcessTable(): Map<String, ProcessIdentity> {
+        val dirs = file("/proc").listFiles()?.filter { it.isDirectory && it.name.all(Char::isDigit) } ?: return emptyMap()
+        val out = HashMap<String, ProcessIdentity>()
+        for (d in dirs) {
+            val cmd = try { File(d, "cmdline").readText().replace("\u0000", " ").trim() } catch (_: Exception) { continue }
+            val name = cmd.substringBefore(' ')
+            if (name.isEmpty() || name.contains(':')) continue
+            val pid = d.name.toIntOrNull() ?: continue
+            val stat = try { File(d, "stat").readText() } catch (_: Exception) { continue }
+            val start = parseStartTicks(stat) ?: continue
+            out[name] = ProcessIdentity(pid, start)
+        }
+        return out
+    }
+
+    /** 全系统 CPU 负载差分（/proc/stat），两次 tick 之间；首次采样返回 -1。 */
+    fun readCpuLoadPct(): Float {
+        val line = try { file("/proc/stat").readText().lineSequence().firstOrNull { it.startsWith("cpu ") } } catch (_: Exception) { null }
+            ?: return -1f
+        val v = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+        if (v.size < 4) return -1f
+        val total = v.sum()
+        val idle = v[3] + (v.getOrNull(4) ?: 0L)
+        val pt = lastCpuTotalTicks
+        val pi = lastCpuIdleTicks
+        lastCpuTotalTicks = total
+        lastCpuIdleTicks = idle
+        if (pt < 0 || total <= pt) return -1f
+        return ((total - pt - (idle - pi)) * 100f / (total - pt)).coerceIn(0f, 100f)
+    }
+
+    /** 当前 topResumedActivity 的首帧是否已完成。只在冷启动窗口内轮询，窗口最长 5 秒。 */
+    fun isActivityFirstFrame(packageName: String): Boolean {
+        val dump = try {
+            val p = ProcessBuilder("dumpsys", "activity", "activities").redirectErrorStream(true).start()
+            val text = p.inputStream.bufferedReader().use { it.readText() }
+            p.waitFor()
+            text
+        } catch (_: Exception) { return false }
+        return parseActivityFirstFrame(dump, packageName)
+    }
+
     companion object {
+        internal fun parseStartTicks(stat: String): Long? =
+            stat.substringAfterLast(')').trim().split(Regex("\\s+")).getOrNull(19)?.toLongOrNull()
+
+        internal fun parseActivityFirstFrame(dump: String, packageName: String): Boolean {
+            val line = dump.lineSequence().firstOrNull { it.contains("topResumedActivity") && it.contains(packageName) }
+                ?: return false
+            val tail = dump.substring(dump.indexOf(line)).take(8000).lowercase()
+            return tail.contains("alldrawn=true") && tail.contains("nowvisible=true")
+        }
+
+        internal fun parseProcessAgeMs(stat: String, uptimeSec: Double): Long? {
+            val startTicks = parseStartTicks(stat) ?: return null
+            val nowTicks = (uptimeSec * 100.0).toLong()
+            return ((nowTicks - startTicks).coerceAtLeast(0L) * 10L)
+        }
+
         fun computePowerMw(status: String, voltageUv: Long, currentUa: Long): Long {
             if (voltageUv <= 0 || currentUa == 0L) return 0L
             val raw = (kotlin.math.abs(voltageUv) * kotlin.math.abs(currentUa) + 500_000_000L) / 1_000_000_000L

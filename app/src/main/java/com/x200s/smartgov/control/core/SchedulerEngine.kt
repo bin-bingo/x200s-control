@@ -13,27 +13,70 @@ class SchedulerEngine(
     private var config: ControlConfig = store.load()
     @Volatile private var state: DaemonState = DaemonState(activeMode = config.activeMode, effectiveMode = config.activeMode)
     private val startedAt = System.currentTimeMillis()
+    private var lastForegroundPackage: String? = null
+    private var foregroundChangedAt: Long = 0L
+    private var startupTier: Int = 0
+    private var knownProcesses: Map<String, ProcessIdentity>? = null
 
     fun tick(): DaemonState = synchronized(lock) {
         val now = System.currentTimeMillis()
+        if (!config.enabled) {
+            lastForegroundPackage = null
+            foregroundChangedAt = 0L
+            startupTier = 0
+        }
         val fg = if (config.enabled) resolver.resolve() else null
+        val fgPkg = fg?.packageName
+        val processTable = if (config.enabled) sysfs.readProcessTable() else emptyMap()
+        if (fgPkg == null) {
+            lastForegroundPackage = null
+            foregroundChangedAt = 0L
+            startupTier = 0
+        } else if (fgPkg != lastForegroundPackage) {
+            val previous = knownProcesses?.get(fgPkg)
+            val current = processTable[fgPkg]
+            val cold = when {
+                knownProcesses == null -> SchedulerPolicy.isColdStartProcess(sysfs.readProcessAgeMs(fgPkg))
+                current == null -> false
+                previous == null -> true
+                else -> previous != current
+            }
+            lastForegroundPackage = fgPkg
+            foregroundChangedAt = if (cold) now else 0L
+            startupTier = if (cold) 1 else 0
+        }
+        knownProcesses = processTable
         val effective = if (config.enabled) SchedulerPolicy.resolveMode(config, fg?.packageName, fg?.key) else config.activeMode
         val scene = if (config.enabled) SchedulerPolicy.sceneProfileFor(config, fg?.packageName, fg?.key, effective) else null
         val screenOn = sysfs.readScreenOn()
         val gameScope = config.enabled && SchedulerPolicy.gameScopeFor(config, fg?.packageName)
+        var startupGuardActive = config.enabled && screenOn && SchedulerPolicy.startupGuardEligible(effective) &&
+            SchedulerPolicy.isStartupGuardActive(config, fgPkg, foregroundChangedAt, now) && startupTier > 0
+        if (startupGuardActive) {
+            if (now - foregroundChangedAt >= 200L && sysfs.isActivityFirstFrame(fgPkg ?: "")) {
+                startupTier = 0
+                foregroundChangedAt = 0L
+                startupGuardActive = false
+            } else if (startupTier < 2 && now - foregroundChangedAt >= SchedulerPolicy.STARTUP_ESCALATE_DELAY_MS) {
+                val hits = SchedulerPolicy.startupCapHits(sysfs.readCpuCur(), sysfs.readCpuMax())
+                if (SchedulerPolicy.startupPressureHigh(sysfs.readCpuLoadPct()) || hits >= 2) startupTier = 2
+            }
+        }
         var error: String? = null
         if (config.enabled) {
             val base = SchedulerPolicy.allProfiles(config)[effective] ?: SchedulerPolicy.DEFAULT_PROFILES.getValue("balance")
-            val profile = when {
+            val normal = when {
                 !screenOn -> SchedulerPolicy.INACTIVE_PROFILE
                 gameScope -> SchedulerPolicy.GAME_PROFILES[effective] ?: base
                 scene != null -> scene.second
                 else -> base
             }
+            val profile = if (startupGuardActive) SchedulerPolicy.startupBoostProfile(normal, startupTier) else normal
             error = sysfs.apply(profile)
         }
         val appliedScene = when {
             !screenOn -> ""
+            startupGuardActive -> "startup_boost"
             gameScope -> "game_boost"
             else -> scene?.first ?: ""
         }
@@ -52,6 +95,11 @@ class SchedulerEngine(
             sceneApplied = appliedScene,
             inactiveApplied = !screenOn,
             gameScope = gameScope,
+            startupGuard = config.startupGuard,
+            startupGuardMs = config.startupGuardMs,
+            startupGuardActive = startupGuardActive,
+            startupGuardTier = if (startupGuardActive) startupTier else 0,
+            startupGuardRemainMs = if (startupGuardActive) (config.startupGuardMs - (now - foregroundChangedAt)).coerceAtLeast(0) else 0,
             activeMode = config.activeMode,
             effectiveMode = effective,
             foregroundPackage = fg?.packageName,
@@ -111,6 +159,14 @@ class SchedulerEngine(
                 .put("timelineCsv", store.readTimelineLog())
             "setSmartEnabled" -> {
                 config = config.copy(smartEnabled = params.optBoolean("enabled", true))
+                store.save(config)
+                tick().toJson()
+            }
+            "setStartupGuard" -> {
+                config = config.copy(
+                    startupGuard = params.optBoolean("enabled", config.startupGuard),
+                    startupGuardMs = params.optLong("ms", config.startupGuardMs).coerceIn(0L, 60000L),
+                )
                 store.save(config)
                 tick().toJson()
             }
@@ -202,7 +258,7 @@ class SchedulerEngine(
 
     private fun resetBaseline(): JSONObject {
         config = config.copy(customProfiles = emptyMap(), activeMode = "balance", appRules = emptyMap(), activityRules = emptyMap(), appCategories = emptyMap(), smartEnabled = true,
-            sceneCamera = true, sceneShortVideo = true, sceneMusic = true, sceneGame = true)
+            sceneCamera = true, sceneShortVideo = true, sceneMusic = true, sceneGame = true, startupGuard = true, startupGuardMs = 5000L)
         store.save(config)
         return tick().toJson()
     }

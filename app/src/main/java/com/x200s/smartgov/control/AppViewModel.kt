@@ -230,6 +230,7 @@ class AppViewModel(private val appContext: Context) {
         call("setActivityRule", JSONObject().put("activity", activity).put("mode", mode))
     fun clearActivityRule(activity: String) = call("clearActivityRule", JSONObject().put("activity", activity))
     fun setSmartEnabled(enabled: Boolean) = call("setSmartEnabled", JSONObject().put("enabled", enabled))
+    fun setStartupGuard(enabled: Boolean) = call("setStartupGuard", JSONObject().put("enabled", enabled))
     fun setSceneOptimization(name: String, enabled: Boolean) =
         call("setSceneOptimization", JSONObject().put("name", name).put("enabled", enabled))
     fun setAppCategory(pkg: String, category: String) =
